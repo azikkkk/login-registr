@@ -8,6 +8,8 @@
 <body>
     <div class="container">
         <h2>Qeydiyyat</h2>
+
+        <!-- Flash mesajlar -->
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
                 {% for category, message in messages %}
@@ -17,22 +19,26 @@
                 {% endfor %}
             {% endif %}
         {% endwith %}
-        <form method="POST" action="/register">
-            {{ form.hidden_tag() }} 
-            {{ form.username.label }}<br>
-            {{ form.username() }}<br>
-            
-            {{ form.email.label }}<br>
-            {{ form.email() }}<br>
-            
-            {{ form.password.label }}<br>
-            {{ form.password() }}<br>
-            
-            {{ form.confirm_password.label }}<br>
-            {{ form.confirm_password() }}<br>
-            
-            {{ form.submit() }}
+
+        <!-- Register formu -->
+        <form method="POST" action="{{ url_for('register') }}">
+            {{ form.hidden_tag() }}
+
+            <label>{{ form.username.label }}</label>
+            {{ form.username(class="form-control") }}
+
+            <label>{{ form.email.label }}</label>
+            {{ form.email(class="form-control") }}
+
+            <label>{{ form.password.label }}</label>
+            {{ form.password(class="form-control") }}
+
+            <label>{{ form.confirm_password.label }}</label>
+            {{ form.confirm_password(class="form-control") }}
+
+            {{ form.submit(class="btn btn-success") }}
         </form>
     </div>
 </body>
 </html>
+

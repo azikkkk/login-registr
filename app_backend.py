@@ -1,35 +1,69 @@
 import os
-import sqlite3
-from flask import Flask, render_template, request, redirect, url_for, session, flash, g
-from flask_wtf import FlaskForm
+from flask import Flask, render_template, request, redirect, url_for, session, flash
+from flask_wtf import FlaskForm, RecaptchaField
 from wtforms import StringField, PasswordField, SubmitField
 from wtforms.validators import DataRequired, Email, Length, EqualTo
 from flask_bcrypt import Bcrypt
-
-# 🔹 Yeni: Rate limiting üçün
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+from flask_session import Session
+from pymongo import MongoClient, errors
+import redis
+from dotenv import load_dotenv
+from datetime import datetime
+
+load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = os.urandom(24)  
+app.secret_key = os.getenv('SECRET_KEY', 'dev_secret_key')
 bcrypt = Bcrypt(app)
 
-# 🔹 Rate limiter konfiqurasiyası
-limiter = Limiter(
-    key_func=get_remote_address,
-    default_limits=["200 per day", "50 per hour"]  # default bütün endpointlər üçün
-)
+app.config['SESSION_TYPE'] = 'redis'
+app.config['SESSION_PERMANENT'] = False
+app.config['SESSION_USE_SIGNER'] = True
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SECURE'] = False
+
+try:
+    redis_connection = redis.Redis(
+        host=os.getenv('REDIS_HOST', 'localhost'),
+        port=int(os.getenv('REDIS_PORT', 6379)),
+        db=0
+    )
+    redis_connection.ping()
+    app.config['SESSION_REDIS'] = redis_connection
+except redis.ConnectionError:
+    print("Redis serverə qoşula bilmədi. Daimi sessiya anlamı istifadə ediləcək.")
+    app.config['SESSION_TYPE'] = 'filesystem'
+
+Session(app)
+
+try:
+    limiter = Limiter(
+        key_func=get_remote_address,
+        storage_uri=f"redis://{os.getenv('REDIS_HOST', 'localhost')}:{os.getenv('REDIS_PORT', 6379)}",
+        default_limits=["200 per day", "50 per hour"]
+    )
+except:
+    limiter = Limiter(key_func=get_remote_address)
+
 limiter.init_app(app)
 
-# 🔹 Flask sessiya konfiqurasiyası
-app.config.update(
-    SESSION_COOKIE_HTTPONLY=True,      
-    SESSION_COOKIE_SECURE=True,       
-    SESSION_COOKIE_SAMESITE='Lax',    
-    PERMANENT_SESSION_LIFETIME=1800    
-)
+app.config['RECAPTCHA_PUBLIC_KEY'] = os.getenv('RECAPTCHA_PUBLIC_KEY', '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI')
+app.config['RECAPTCHA_PRIVATE_KEY'] = os.getenv('RECAPTCHA_PRIVATE_KEY', '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe')
 
-# 🔹 Formlar
+try:
+    mongo_uri = os.getenv('MONGO_URI', 'mongodb://localhost:27017/').strip()
+    client = MongoClient(mongo_uri)
+    db = client['mydatabase']
+    users_collection = db['users']
+    
+    existing_indexes = users_collection.index_information()
+    if 'email_1' not in existing_indexes:
+        users_collection.create_index("email", unique=True)
+except errors.ConnectionFailure:
+    print("MongoDB serverə qoşula bilmədi.")
+
 class RegisterForm(FlaskForm):
     username = StringField('İstifadəçi adı', validators=[DataRequired(), Length(min=3, max=25)])
     email = StringField('E-mail', validators=[DataRequired(), Email()])
@@ -40,46 +74,49 @@ class RegisterForm(FlaskForm):
 class LoginForm(FlaskForm):
     email = StringField('E-mail', validators=[DataRequired(), Email()])
     password = PasswordField('Şifrə', validators=[DataRequired()])
+    recaptcha = RecaptchaField()
     submit = SubmitField('Giriş')
 
+def log_rate_limited_ip(ip_address):
+    try:
+        redis_client = app.config.get('SESSION_REDIS')
+        if redis_client:
+            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            redis_client.lpush('rate_limited_ips', f"{ip_address} - {timestamp}")
+            redis_client.ltrim('rate_limited_ips', 0, 99)
+    except:
+        print("Redis-ə qoşula bilmədi, IP loglanmadı.")
 
-DATABASE = 'database.db'
+def get_rate_limited_ips():
+    try:
+        redis_client = app.config.get('SESSION_REDIS')
+        if redis_client:
+            ips = redis_client.lrange('rate_limited_ips', 0, -1)
+            return [ip.decode('utf-8') for ip in ips]
+        return []
+    except:
+        print("Redis-ə qoşula bilmədi, IP-lər oxunmadı.")
+        return []
 
-def get_db():
-    db = getattr(g, '_database', None)
-    if db is None:
-        db = g._database = sqlite3.connect(DATABASE)
-        db.row_factory = sqlite3.Row
-    return db
-
-@app.teardown_appcontext
-def close_connection(exception):
-    db = getattr(g, '_database', None)
-    if db is not None:
-        db.close()
-
-def init_db():
-    with app.app_context():
-        db = get_db()
-        c = db.cursor()
-        c.execute('''CREATE TABLE IF NOT EXISTS users (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        username TEXT NOT NULL,
-                        email TEXT NOT NULL UNIQUE,
-                        password TEXT NOT NULL
-                    )''')
-        db.commit()
-
-init_db()
-
-# 🔹 Default route
 @app.route('/')
 def index():
-    return redirect(url_for('login'))  
+    return redirect(url_for('login'))
 
-# 🔹 Register endpoint (limit əlavə etməyə ehtiyac yoxdur, amma istəsən əlavə edə bilərsən)
+@app.route('/admin/rate_limits')
+def admin_rate_limits():
+    if 'user_id' not in session:
+        flash("Əvvəlcə daxil olun!", "warning")
+        return redirect(url_for('login'))
+    
+    if session.get('username') != 'admin':
+        flash("Bu səhifəyə yalnız admin baxa bilər!", "danger")
+        return redirect(url_for('dashboard'))
+    
+    rate_limited_ips = get_rate_limited_ips()
+    return render_template('admin_rate_limits.html', ips=rate_limited_ips)
+
 @app.route('/register', methods=['GET', 'POST'])
-@limiter.limit("10 per minute")  # hər IP üçün 1 dəqiqədə maksimum 10 qeydiyyat cəhdi
+@limiter.limit("10 per minute")
 def register():
     form = RegisterForm()
     if form.validate_on_submit():
@@ -88,42 +125,42 @@ def register():
         password = bcrypt.generate_password_hash(form.password.data).decode('utf-8')
 
         try:
-            db = get_db()
-            c = db.cursor()
-            c.execute("INSERT INTO users (username, email, password) VALUES (?, ?, ?)", 
-                      (username, email, password))
-            db.commit()
+            users_collection.insert_one({
+                "username": username,
+                "email": email,
+                "password": password
+            })
             flash("Qeydiyyat uğurla tamamlandı!", "success")
             return redirect(url_for('login'))
-        except sqlite3.IntegrityError:
+        except errors.DuplicateKeyError:
             flash("Bu e-mail artıq istifadə olunur!", "danger")
-
+        except Exception as e:
+            flash(f"Xəta baş verdi: {str(e)}", "danger")
     return render_template('register.html', form=form)
 
-# 🔹 Login endpoint (bruteforce hücumlarına qarşı sərt limit)
 @app.route('/login', methods=['GET', 'POST'])
-@limiter.limit("5 per minute")  # hər IP üçün 1 dəqiqədə maksimum 5 login cəhdi
+@limiter.limit("5 per minute")
 def login():
     form = LoginForm()
     if form.validate_on_submit():
         email = form.email.data
         password = form.password.data
 
-        db = get_db()
-        c = db.cursor()
-        c.execute("SELECT * FROM users WHERE email = ?", (email,))
-        user = c.fetchone()
-
+        user = users_collection.find_one({"email": email})
         if user and bcrypt.check_password_hash(user['password'], password):
-            session['user_id'] = user['id']
+            session['user_id'] = str(user['_id'])
             session['username'] = user['username']
+
+            if 'SESSION_REDIS' in app.config:
+                redis_client = app.config['SESSION_REDIS']
+                redis_client.set(f"session:{session['user_id']}", session['username'], ex=3600)
+
+            flash("Uğurla daxil oldunuz!", "success")
             return redirect(url_for('dashboard'))
         else:
             flash("E-mail və ya şifrə yanlışdır!", "danger")
-
     return render_template('login.html', form=form)
 
-# 🔹 Dashboard
 @app.route('/dashboard')
 def dashboard():
     if 'user_id' not in session:
@@ -131,19 +168,22 @@ def dashboard():
         return redirect(url_for('login'))
     return render_template('dashboard.html', username=session['username'])
 
-# 🔹 Logout
 @app.route('/logout')
 def logout():
+    user_id = session.get('user_id')
+    if user_id and 'SESSION_REDIS' in app.config:
+        redis_client = app.config['SESSION_REDIS']
+        redis_client.delete(f"session:{user_id}")
     session.clear()
     flash("Çıxış edildi!", "info")
     return redirect(url_for('login'))
 
-# 🔹 Rate limit aşılarsa mesaj göstərmək
 @app.errorhandler(429)
 def ratelimit_handler(e):
+    ip_address = get_remote_address()
+    log_rate_limited_ip(ip_address)
     flash("Çox tez-tez cəhd etdiniz! Bir az gözləyin.", "warning")
     return redirect(url_for('login'))
 
 if __name__ == '__main__':
     app.run(debug=True)
-

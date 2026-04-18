@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+    <meta charset="UTF-8">
+    <title>Rate Limit Logları</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <h2>Rate Limitə Düşən IP Ünvanları</h2>
+        <a href="{{ url_for('dashboard') }}">Geri</a>
+        
+        <table>
+            <thead>
+                <tr>
+                    <th>IP Ünvanı və Tarix</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ip in ips %}
+                <tr>
+                    <td>{{ ip }}</td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td>Heç bir rate limit hadisəsi yoxdur</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>

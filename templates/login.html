@@ -4,12 +4,14 @@
     <meta charset="UTF-8">
     <title>Giriş</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <!--reCAPTCHA -->
+    <script src="https://www.google.com/recaptcha/api.js" async defer></script>
 </head>
 <body>
     <div class="container">
         <h2>Giriş</h2>
-        
- 
+
+        <!-- Flash mesajlar -->
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
                 {% for category, message in messages %}
@@ -19,20 +21,25 @@
                 {% endfor %}
             {% endif %}
         {% endwith %}
-        
-        <form method="POST" action="/login">
+
+        <!-- Login formu -->
+        <form method="POST" action="{{ url_for('login') }}">
             {{ form.hidden_tag() }}
-            
+
             <label>Email:</label>
-            {{ form.email() }}
-            
+            {{ form.email(class="form-control") }}
+
             <label>Şifrə:</label>
-            {{ form.password() }}
-            
-            {{ form.submit() }}
+            {{ form.password(class="form-control") }}
+
+            <!-- reCAPTCHA widget -->
+            {{ form.recaptcha() }}
+
+            {{ form.submit(class="btn btn-primary") }}
         </form>
-        
+
         <p>Hesabınız yoxdur? <a href="{{ url_for('register') }}">Qeydiyyatdan keçin</a></p>
     </div>
 </body>
 </html>
+

@@ -9,7 +9,7 @@
     <div class="container">
         <h2>Xoş gəldiniz, {{ username }}!</h2>
         <p>Dashboard səhifəsinə uğurla daxil oldunuz.</p>
-        
+
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
                 {% for category, message in messages %}
@@ -19,8 +19,9 @@
                 {% endfor %}
             {% endif %}
         {% endwith %}
-        
-        <a href="/logout">Çıxış</a>
+
+        <a href="{{ url_for('logout') }}">Çıxış</a>
     </div>
 </body>
 </html>
+
